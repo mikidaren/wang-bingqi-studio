@@ -20,9 +20,9 @@ export function readGenerationConfig(env) {
     throw new Error('生成服务地址配置无效。')
   }
   const textProvider = env.SHOWCASE_TEXT_PROVIDER || 'chunxiao'
-  if (!['chunxiao', 'openai'].includes(textProvider)) throw new Error('文本生成渠道配置无效。')
+  if (!['chunxiao', 'openai', 'google'].includes(textProvider)) throw new Error('文本生成渠道配置无效。')
   const imageProvider = env.SHOWCASE_IMAGE_PROVIDER || 'chunxiao'
-  if (!['chunxiao', 'openai', 'magpie', 'agnes'].includes(imageProvider)) throw new Error('图像生成渠道配置无效。')
+  if (!['chunxiao', 'openai', 'magpie', 'agnes', 'google'].includes(imageProvider)) throw new Error('图像生成渠道配置无效。')
   let magpieDrawOrigin
   if (imageProvider === 'magpie' && env.MAGPIE_DRAW_ORIGIN) {
     const origin = new URL(env.MAGPIE_DRAW_ORIGIN)
@@ -34,6 +34,11 @@ export function readGenerationConfig(env) {
   }
   const imageModel = env.CHUNXIAO_IMAGE_MODEL || 'nano-banana-pro'
   if (!/^[A-Za-z0-9._-]{1,120}$/.test(imageModel)) throw new Error('图像模型配置无效。')
+  const googleTextModel = env.GOOGLE_TEXT_MODEL || 'gemini-3.5-flash'
+  const googleImageModel = env.GOOGLE_IMAGE_MODEL || 'gemini-3-pro-image'
+  if (!/^[A-Za-z0-9._-]{1,120}$/.test(googleTextModel) || !/^[A-Za-z0-9._-]{1,120}$/.test(googleImageModel)) {
+    throw new Error('Google 模型配置无效。')
+  }
   let publicOrigin
   if (env.SHOWCASE_ORIGIN) {
     const origin = new URL(env.SHOWCASE_ORIGIN)
@@ -48,6 +53,8 @@ export function readGenerationConfig(env) {
     imageProvider, imageModel, openaiKey: env.OPENAI_API_KEY || '', openaiImageKey: env.OPENAI_IMAGE_API_KEY || '',
     textModel: 'gpt-6-sol', magpieDrawOrigin, magpieDrawToken: env.MAGPIE_DRAW_TOKEN || '',
     agnesKey: env.AGNES_API_KEY || '',
+    googleKey: env.GOOGLE_API_KEY || '', googleImageKey: env.GOOGLE_IMAGE_API_KEY || '',
+    googleTextModel, googleImageModel,
     perClientLimit: integer(env.SHOWCASE_RATE_LIMIT, 20, 120),
     globalLimit: integer(env.SHOWCASE_GLOBAL_RATE_LIMIT, 60, 1000),
     concurrency: integer(env.SHOWCASE_MAX_CONCURRENT, 3, 8),

@@ -56,7 +56,8 @@ export function createEdgeHandler(env) {
   const config = readGenerationConfig(env)
   const limits = createLimiter(config)
   const anonymousApp = env.SHOWCASE_ANONYMOUS_APP === '1' &&
-    ['agnes', 'chunxiao'].includes(config.imageProvider) && config.textProvider === 'chunxiao'
+    ['agnes', 'chunxiao', 'google'].includes(config.imageProvider) &&
+    ['chunxiao', 'google'].includes(config.textProvider)
   return async request => {
     const url = new URL(request.url)
     const compose = url.pathname === '/category/project/design/compose'
@@ -65,6 +66,7 @@ export function createEdgeHandler(env) {
     if (!compose && !draw && !access) return json({ error: '找不到这个接口。' }, 404)
     const privateProvider = ['openai', 'magpie'].includes(compose ? config.textProvider : config.imageProvider)
       || (draw && config.imageProvider === 'agnes' && !anonymousApp)
+      || ((compose ? config.textProvider : config.imageProvider) === 'google' && !anonymousApp)
     if (privateProvider && !config.password) {
       return json({ error: '生成服务尚未开放。' }, 503)
     }

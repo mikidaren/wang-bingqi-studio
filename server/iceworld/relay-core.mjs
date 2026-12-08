@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer'
 
 const OPENAI_ORIGIN = 'https://api.openai.com'
+const GOOGLE_ORIGIN = 'https://generativelanguage.googleapis.com'
 const MAX_PROMPT = 120_000
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024
 export const MAX_BODY_BYTES = 40 * 1024 * 1024
@@ -103,12 +104,13 @@ async function responseJSON(response) {
 }
 
 async function upstream(baseUrl, path, key, body, signal, timeout, method = 'POST') {
+  const google = baseUrl === GOOGLE_ORIGIN
   const deadline = AbortSignal.timeout(timeout)
   let upstreamStatus
   try {
     const response = await fetch(new URL(path, baseUrl), {
       method, redirect: 'manual', signal: AbortSignal.any([signal, deadline]),
-      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+      headers: { 'content-type': 'application/json', ...(google ? { 'x-goog-api-key': key } : { authorization: 'Bearer ' + key }) },
       body: JSON.stringify(body),
     })
     upstreamStatus = response.status
@@ -120,7 +122,46 @@ async function upstream(baseUrl, path, key, body, signal, timeout, method = 'POS
   }
 }
 
+async function composeWithGoogle(config, input, signal) {
+  if (!config.googleKey) throw new RequestFailure(503, '现场生成功能尚未启用，请先浏览示例方案。')
+  const system = (input.system ? input.system + '\n' : '') +
+    'Return one JSON object conforming to this schema:\n' + JSON.stringify(input.schema)
+  const { body: result, status } = await upstream(
+    GOOGLE_ORIGIN, '/v1beta/models/' + encodeURIComponent(config.googleTextModel) + ':generateContent', config.googleKey, {
+      systemInstruction: { parts: [{ text: system }] },
+      contents: [{ role: 'user', parts: [...input.refs.map(ref => ({ inlineData: ref })), { text: input.prompt }] }],
+      generationConfig: {
+        responseMimeType: 'application/json',
+        maxOutputTokens: input.name === 'architectural_refinement' ? 4096 : 8192,
+        ...(input.temperature === undefined ? {} : { temperature: input.temperature }),
+      },
+    }, signal, 300_000)
+  const parts = result?.candidates?.[0]?.content?.parts
+  const output = Array.isArray(parts)
+    ? parts.filter(part => part.thought !== true && typeof part.text === 'string').map(part => part.text).join('')
+    : ''
+  if (!output) throw upstreamFailure('output_empty', status)
+  let value
+  try { value = JSON.parse(output.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, '')) } catch { throw upstreamFailure('output_json_invalid', status) }
+  if (!input.validate(value)) throw upstreamFailure('output_schema_invalid', status, validationPaths(input.validate.errors))
+  return { value }
+}
+
+async function drawWithGoogle(config, input, signal) {
+  const key = config.googleImageKey || config.googleKey
+  if (!key) throw new RequestFailure(503, '图像生成功能尚未启用，请先浏览示例方案。')
+  const { body: result, status } = await upstream(
+    GOOGLE_ORIGIN, '/v1beta/models/' + encodeURIComponent(config.googleImageModel) + ':generateContent', key, {
+      contents: [{ role: 'user', parts: [...input.refs.map(ref => ({ inlineData: ref })), { text: input.prompt }] }],
+      generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: input.aspect, imageSize: '2K' } },
+    }, signal, 300_000)
+  const output = result?.candidates?.[0]?.content?.parts?.find(part => part.inlineData?.data)?.inlineData
+  if (!output) throw upstreamFailure('output_image_empty', status)
+  try { return image({ mimeType: output.mimeType, data: output.data }, 24 * 1024 * 1024) } catch { throw upstreamFailure('output_image_invalid', status) }
+}
+
 export async function composeDesign(config, input, signal) {
+  if (config.textProvider === 'google') return composeWithGoogle(config, input, signal)
   const official = config.textProvider === 'openai'
   const key = official ? config.openaiKey : config.textKey
   if (!key) throw new RequestFailure(503, '现场生成功能尚未启用，请先浏览示例方案。')
@@ -206,6 +247,7 @@ async function drawWithAgnes(config, input, signal) {
 }
 
 export async function drawDesign(config, input, signal, drawingId) {
+  if (config.imageProvider === 'google') return drawWithGoogle(config, input, signal)
   if (config.imageProvider === 'agnes') return drawWithAgnes(config, input, signal)
   if (config.imageProvider === 'magpie') return drawWithMagpie(config, input, signal, drawingId)
   if (config.imageProvider === 'openai') return drawWithOpenAI(config, input, signal)
